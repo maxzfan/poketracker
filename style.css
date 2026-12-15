@@ -17,8 +17,16 @@ button.link{border:0;box-shadow:none;background:none;padding:4px;font-size:9px;t
 /* egg banner */
 #top{background:var(--ink);color:var(--bg);padding:calc(8px + env(safe-area-inset-top)) 12px 10px}
 .egg{display:flex;gap:10px;align-items:center}
-.egg img{width:56px;height:56px}
+.egg img{width:72px;height:72px}
 .egg .wob{animation:wob 1.6s infinite steps(2)}
+.eggimg{--f:none;filter:var(--f)}
+.eggimg.t0{--f:drop-shadow(0 0 2px #cfc8b8)}
+.eggimg.t1{--f:hue-rotate(25deg) saturate(1.25) drop-shadow(0 0 4px #7fd69a)}
+.eggimg.t2{--f:hue-rotate(150deg) saturate(1.45) drop-shadow(0 0 5px #6fb2ff)}
+.eggimg.t3{--f:hue-rotate(230deg) saturate(1.5) drop-shadow(0 0 6px #d68bff)}
+.eggimg.t4{--f:sepia(1) saturate(2.8) hue-rotate(5deg) brightness(1.05) drop-shadow(0 0 7px #ffcf4d)}
+.eggimg.buffed{animation:eggGlow 1.1s infinite alternate}
+@keyframes eggGlow{from{filter:var(--f)}to{filter:var(--f) brightness(1.12) drop-shadow(0 0 9px #ffcf4d)}}
 @keyframes wob{0%,70%{transform:rotate(0)}80%{transform:rotate(-8deg)}90%{transform:rotate(8deg)}}
 .egg .info{flex:1;min-width:0}
 .egg .ttl{font-family:'Press Start 2P';font-size:9px;display:flex;justify-content:space-between;gap:6px}
@@ -61,21 +69,23 @@ label{display:block;font-family:'Press Start 2P';font-size:8px;margin:12px 0 6px
 .grid{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}
 .cell{background:var(--panel);border:2px solid var(--ink);padding:3px;text-align:center;font-size:13px;cursor:pointer;position:relative}
 .cell img{width:100%;aspect-ratio:1}
-.cell.un img{filter:brightness(0) opacity(.18)}
+.cell.un img{filter:brightness(0) opacity(.22)}
 .cell.un{cursor:default}
 .cell .star{position:absolute;top:0;right:2px;color:#d19a00;font-size:14px}
 .team{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
 .card{background:var(--panel);border:3px solid var(--ink);padding:6px;text-align:center;cursor:pointer;position:relative}
 .card img{width:72px;height:72px;margin:0 auto}
 .card b{font-family:'Press Start 2P';font-size:7px;display:block;margin:4px 0;word-break:break-word}
-.ty{display:inline-block;font-family:'Press Start 2P';font-size:7px;color:#fff;padding:3px 4px;margin:1px;border:2px solid var(--ink)}
+.ty{display:inline-block;font-family:'Press Start 2P';font-size:7px;color:#fff;padding:3px 4px;margin:1px;border:2px solid var(--ink);text-shadow:1px 1px 0 var(--ink)}
 .prof{display:flex;gap:12px;align-items:center}
-.prof img{width:88px;height:88px;background:#e9dfc4;border:3px solid var(--ink)}
+.prof .avatar{width:80px;height:80px;background:#e9dfc4;border:3px solid var(--ink)}
 .prof .nm{font-family:'Press Start 2P';font-size:12px;margin-bottom:6px;word-break:break-word}
+.buddy{display:flex;align-items:center;gap:6px;margin-top:4px}
+.buddy img{width:28px;height:28px}
 .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;text-align:center;margin-top:10px}
 .stats div{border:2px solid var(--ink);padding:6px 2px;background:#fff}
 .stats b{display:block;font-family:'Press Start 2P';font-size:11px;margin-bottom:3px}
-.big{width:144px;height:144px;margin:8px auto}
+.big{width:192px;height:192px;margin:8px auto}
 .shake{animation:shake .25s infinite}
 @keyframes shake{0%{transform:translateX(-4px) rotate(-6deg)}50%{transform:translateX(4px) rotate(6deg)}100%{transform:translateX(-4px) rotate(-6deg)}}
 .pop{animation:pop .4s steps(4)}
@@ -83,5 +93,15 @@ label{display:block;font-family:'Press Start 2P';font-size:8px;margin:12px 0 6px
 .center{text-align:center}
 .log{background:#fff;border:2px solid var(--ink);padding:8px;max-height:38dvh;overflow:auto;font-size:18px}
 .log p{margin:0 0 4px}
+.battle{display:flex;gap:6px;align-items:stretch;margin:8px 0}
+.battle .side{flex:1;min-width:0;background:#fff;border:2px solid var(--ink);padding:6px}
+.battle .side .px{font-size:7px;margin-bottom:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.battle .fighter{display:flex;align-items:center;gap:4px;margin:4px 0}
+.battle .fighter.faint{opacity:.4;filter:grayscale(1)}
+.battle .fighter img{width:40px;height:40px;flex:none}
+.battle .fname{font-size:15px;line-height:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.battle .hp{height:6px;background:#ddd4bd;border:1px solid var(--ink);margin-top:3px}
+.battle .hp i{display:block;height:100%;background:var(--green)}
+.battle .vs{align-self:center;font-family:'Press Start 2P';font-size:8px;color:var(--red);flex:none}
 .code{word-break:break-all;font-size:14px;background:#fff;border:2px dashed var(--ink);padding:6px;max-height:70px;overflow:auto}
 .xp{height:8px;background:#ddd4bd;border:2px solid var(--ink);margin-top:4px}.xp i{display:block;height:100%;background:var(--blue)}

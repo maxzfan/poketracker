@@ -1,0 +1,32 @@
+# Hatchday
+
+A retro, Pokémon-themed productivity tracker prototype. Three tabs — **Tasks**, **Habits**, and **Me** — with a daily egg that hatches based on how many of today's habits you complete.
+
+## Run it
+
+No build step. From this folder:
+
+```sh
+python3 -m http.server 4173
+```
+
+Then open <http://localhost:4173>.
+
+The app stores everything in `localStorage` on the device. Use **Me → Backup / Restore** to move data between devices. To install it on a phone, open it in Safari and use **Share → Add to Home Screen**.
+
+## The loop
+
+- **Tasks** — Todoist-style inbox with P1–P4 priority, due dates, and XP for your buddy.
+- **Habits** — create daily habits and tag each one with a priority (shiny odds) and difficulty (hatch level). Complete all of them for an **Epic** egg; 80% gives **Rare**, 50% gives **Uncommon**.
+- **Daily egg** — lives in the top bar. Every 7th egg is **buffed**: +1 rarity tier, +5 levels, and double shiny odds.
+- **Me** — trainer card, Pokédex, top Pokémon, and friend battles via trainer codes. Codes are copy/pasted (or shared as a link); the battle is simulated locally, so no server is required.
+
+## Sprites
+
+The 120 Pokémon sprites are the Black/White pixel sprites from [PokémonDB](https://pokemondb.net/sprites), downloaded locally by `scripts/fetch-sprites.mjs`. Both normal and shiny variants are included in `sprites/`. The generic egg icon is adapted from the [PokeAPI sprite archive](https://github.com/PokeAPI/sprites). Re-run the script if you change the roster:
+
+```sh
+node scripts/fetch-sprites.mjs
+```
+
+Pokémon and Pokémon character names are trademarks of Nintendo / Creatures Inc. / GAME FREAK inc. This is an internal concept prototype, not a commercial release.

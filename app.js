@@ -1,5 +1,5 @@
-/* Hatchday — retro task + habit tracker with hatchable critters. No server: all data lives on this device. */
-const KEY = 'hatchday.v1';
+/* Hatchday — retro task + habit tracker with hatchable Pokémon. No server: all data lives on this device. */
+const KEY = 'hatchday.v2';
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const uid = () => Math.random().toString(36).slice(2, 9);
@@ -10,7 +10,14 @@ const today = () => dkey();
 /* ---------- state ---------- */
 const blank = () => ({ name: 'Trainer', tasks: [], habits: [], log: {}, eggs: {}, eggCount: 0, critters: [], seen: [], buddy: null, xp: 0, rival: null, record: { w: 0, l: 0 }, lastBattle: null });
 let S = blank();
-try { S = Object.assign(blank(), JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) { /* start fresh */ }
+try {
+  const saved = localStorage.getItem(KEY);
+  if (saved) S = Object.assign(blank(), JSON.parse(saved));
+  else {
+    const old = JSON.parse(localStorage.getItem('hatchday.v1') || 'null');
+    if (old) S = Object.assign(blank(), { name: old.name || 'Trainer', tasks: old.tasks || [], habits: old.habits || [], log: old.log || {}, xp: old.xp || 0 });
+  }
+} catch (e) { /* start fresh */ }
 const save = () => localStorage.setItem(KEY, JSON.stringify(S));
 let tab = 'tasks', showDone = false;
 
@@ -26,14 +33,15 @@ function seeded(str) {
   return () => { s |= 0; s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
 
-/* ---------- critter model ---------- */
+/* ---------- Pokémon model ---------- */
 const stageOf = (lvl) => (lvl >= 30 ? 3 : lvl >= 15 ? 2 : 1);
 const species = (fam, lvl) => fam * 3 + stageOf(lvl) - 1;       // 0..119
-const nameOf = (c) => FAMILIES[c.fam][stageOf(c.lvl) - 1];
-const typesOf = (fam) => [FAMILIES[fam][3], FAMILIES[fam][4]].filter(Boolean);
+const nameOf = (c) => FAMILIES[c.fam].n[stageOf(c.lvl) - 1];
+const dexOf = (c) => FAMILIES[c.fam].d[stageOf(c.lvl) - 1];
+const typesOf = (c) => FAMILIES[c.fam].t[stageOf(c.lvl) - 1];
 const xpNeed = (lvl) => 40 + lvl * 10;
 function statsOf(c) {
-  const r = FAMILIES[c.fam][5], st = stageOf(c.lvl);
+  const r = FAMILIES[c.fam].r, st = stageOf(c.lvl);
   const base = (i) => 40 + Math.floor(hash(c.fam, i, 77) * 30) + r * 8;
   const mul = (1 + 0.5 * (st - 1)) * (1 + c.lvl / 20) * (c.shiny ? 1.05 : 1);
   const hp = Math.floor(base(1) * mul * 1.5), atk = Math.floor(base(2) * mul), spd = Math.floor(base(3) * mul);
@@ -41,56 +49,44 @@ function statsOf(c) {
 }
 const byPower = (list) => [...list].sort((a, b) => statsOf(b).power - statsOf(a).power);
 function markSeen(c) { const sp = species(c.fam, c.lvl); if (!S.seen.includes(sp)) { S.seen.push(sp); return true; } return false; }
+const DEX = FAMILIES.flatMap((f, fam) => f.d.map((dex, i) => ({ sp: fam * 3 + i, fam, st: i + 1, dex }))).sort((a, b) => a.dex - b.dex);
 
-/* ---------- pixel sprites (procedural, drawn in code) ---------- */
-const cache = {};
-function shade(hex, f) {
-  const n = parseInt(hex.slice(1), 16);
-  const ch = (v) => Math.max(0, Math.min(255, Math.round(v * f)));
-  return `rgb(${ch(n >> 16)},${ch((n >> 8) & 255)},${ch(n & 255)})`;
+/* ---------- sprites ---------- */
+const slug = (name) => name.toLowerCase().replace('♀', '-f').replace('♂', '-m').replace(/[^a-z0-9-]/g, '');
+function sprite(fam, stage, shiny) {
+  return `sprites/${shiny ? 'shiny' : 'normal'}/${slug(FAMILIES[fam].n[stage - 1])}.png`;
 }
+const cache = {};
 function paint(key, fn) {
   if (cache[key]) return cache[key];
   const cv = document.createElement('canvas'); cv.width = cv.height = 16;
   const g = cv.getContext('2d'); fn((x, y, col) => { g.fillStyle = col; g.fillRect(x, y, 1, 1); });
   return (cache[key] = cv.toDataURL());
 }
-function sprite(fam, stage, shiny) {
-  return paint(`c${fam}.${stage}.${shiny ? 1 : 0}`, (px) => {
-    const [t1, t2] = typesOf(fam);
-    let A = TYPES[t1].c, B = t2 ? TYPES[t2].c : shade(TYPES[t1].c, 0.65);
-    if (shiny) { B = A; A = '#f2c94c'; }
-    const L = shade(A, 1.35), ink = '#2b2540';
-    const r = [4.3, 5.7, 7.1][stage - 1], cy = 8.5, grid = [];
-    for (let y = 0; y < 16; y++) {
-      grid[y] = [];
-      for (let x = 0; x < 8; x++) {
-        const d = Math.hypot(x - 7.5, (y - cy) * 0.95), n = hash(fam + 1, x, y);
-        if (d < r * (0.55 + 0.6 * n)) { const k = hash(fam + 500, x, y); grid[y][x] = k < 0.55 ? A : k < 0.85 ? B : L; }
-      }
-    }
-    const ey = 8 - stage, ex = 6;                               // eyes
-    grid[ey][ex] = ink; grid[ey][ex - 1] = grid[ey][ex - 1] ? '#fff' : undefined; if (!grid[ey][7]) grid[ey][7] = A;
-    const at = (x, y) => (y >= 0 && y < 16 && x >= 0 && x < 16 ? grid[y][x < 8 ? x : 15 - x] : undefined);
-    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
-      const v = at(x, y);
-      if (v) px(x, y, v);
-      else if (at(x + 1, y) || at(x - 1, y) || at(x, y + 1) || at(x, y - 1)) px(x, y, ink);
-    }
-    if (shiny) { px(1, 1, '#fff'); px(14, 2, '#fff'); px(2, 13, '#fff'); }
-  });
-}
-function eggSprite(tier, buffed) {
-  return paint(`e${tier}.${buffed ? 1 : 0}`, (px) => {
-    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
-      const w = y < 8 ? 4.2 + (y - 2) * 0.35 : 6.3, d = ((x - 7.5) / w) ** 2 + ((y - 8.5) / 6.6) ** 2;
-      if (d < 0.78) px(x, y, hash(tier + 9, x >> 1, y >> 1) < 0.3 ? EGG_COLOR[tier] : x < 6 && y < 7 ? '#fff' : '#f7efd9');
-      else if (d < 1.08) px(x, y, buffed ? '#ffcf4d' : '#2b2540');
-    }
+function trainerSprite() {
+  return paint('trainer', (px) => {
+    const skin = '#f2c9a0', hair = '#6b4a2f', red = '#d9541e', white = '#f7efd9',
+      blue = '#3b6fd4', ink = '#2b2540', pants = '#3a3f5c', shoe = '#7a2e1e';
+    const box = (x1, y1, x2, y2, col) => { for (let y = y1; y <= y2; y++) for (let x = x1; x <= x2; x++) px(x, y, col); };
+    box(4, 3, 11, 5, hair);                       // hair
+    box(5, 4, 10, 7, skin);                       // face
+    box(5, 1, 10, 3, red);                        // cap crown
+    box(4, 4, 11, 4, red);                        // brim
+    box(7, 2, 8, 3, white);                       // cap front
+    px(6, 5, ink); px(9, 5, ink);                 // eyes
+    px(7, 7, '#b06a5a'); px(8, 7, '#b06a5a');     // mouth
+    box(6, 8, 9, 8, skin);                        // neck
+    box(4, 8, 11, 12, blue);                      // jacket
+    box(7, 8, 8, 9, white);                       // collar
+    box(3, 9, 3, 11, blue); box(12, 9, 12, 11, blue); // sleeves
+    px(3, 12, skin); px(12, 12, skin);            // hands
+    box(4, 12, 11, 12, ink);                      // belt
+    box(5, 13, 6, 14, pants); box(9, 13, 10, 14, pants);
+    box(4, 15, 6, 15, shoe); box(9, 15, 11, 15, shoe);
   });
 }
 const sprImg = (c, cls = '') => `<img class="spr ${cls}" src="${sprite(c.fam, stageOf(c.lvl), c.shiny)}" alt="">`;
-const typeTags = (fam) => typesOf(fam).map((t) => `<span class="ty" style="background:${TYPES[t].c}">${t.toUpperCase()}</span>`).join('');
+const typeTags = (c) => typesOf(c).map((t) => `<span class="ty" style="background:${TYPES[t].c}">${t.toUpperCase()}</span>`).join('');
 
 /* ---------- habits / eggs ---------- */
 function progress(date) {
@@ -109,7 +105,7 @@ function hatch(date) {
   const tier = Math.min(4, tierOf(p.pct) + (buffed ? 1 : 0));
   const w = EGG_POOL[tier]; let roll = Math.random() * 100, rar = 0;
   for (let i = 0; i < 5; i++) { if (roll < w[i]) { rar = i; break; } roll -= w[i]; }
-  const pool = FAMILIES.map((f, i) => i).filter((i) => FAMILIES[i][5] === rar);
+  const pool = FAMILIES.map((f, i) => i).filter((i) => FAMILIES[i].r === rar);
   const fam = pool[Math.floor(Math.random() * pool.length)];
   const avgDiff = p.done.reduce((s, h) => s + h.diff, 0) / p.done.length;       // harder habits => higher level
   const lvl = EGG_LEVEL[tier] + Math.round((avgDiff - 1) * 3) + (buffed ? 5 : 0);
@@ -138,7 +134,6 @@ const trainerLevel = () => Math.floor(Math.sqrt(S.xp / 50)) + 1;
 
 /* ---------- rendering ---------- */
 function renderTop() {
-  if (tab === 'me') { $('#top').innerHTML = `<div class="px" style="font-size:12px;padding:6px 0">HATCHDAY</div>`; return; }
   const date = eggDate(), p = progress(date), hatched = S.eggs[today()], isY = date !== today();
   const nb = nextBuffed(), buffed = nb === 1 && !(hatched && !isY);
   const tier = Math.min(4, tierOf(p.pct) + (buffed ? 1 : 0));
@@ -149,10 +144,10 @@ function renderTop() {
       <small>${c ? esc(nameOf(c)) + ' joined you. ' : ''}${nb === 1 ? 'Tomorrow: BUFFED egg!' : `Buffed egg in ${nb} eggs.`}</small></div></div>`;
   } else {
     const segs = Array.from({ length: Math.max(p.total, 1) }, (_, i) => `<i class="${i < p.done.length ? 'on' : ''}"></i>`).join('');
-    h = `<div class="egg"><img class="spr ${p.done.length ? 'wob' : ''}" src="${eggSprite(tier, buffed)}" alt="">
-      <div class="info"><div class="ttl"><span>${isY ? "YESTERDAY'S" : "TODAY'S"} EGG${buffed ? ' ★BUFFED' : ''}</span><span class="r${tier}">${p.total ? RARITY[tier].toUpperCase() : ''}</span></div>
+    h = `<div class="egg"><img class="spr eggimg t${tier} ${buffed ? 'buffed' : ''} ${p.done.length ? 'wob' : ''}" src="sprites/egg.png" alt="">
+      <div class="info"><div class="ttl"><span>${isY ? "YESTERDAY'S" : "TODAY'S"} EGG</span><span class="r${tier}">${p.total ? RARITY[tier].toUpperCase() : ''}</span></div>
       <div class="bar">${segs}</div>
-      <small>${p.total ? `${p.done.length}/${p.total} habits · ${buffed ? 'buffed now!' : `buffed in ${nb} eggs`}` : 'Add habits to earn a daily egg.'}</small></div>
+      <small>${p.total ? `${p.done.length}/${p.total} habits · ${buffed ? '★ buffed now!' : `buffed in ${nb} eggs`}` : 'Add habits to earn a daily egg.'}</small></div>
       <button data-a="hatch" ${p.done.length ? '' : 'disabled'}>HATCH</button></div>`;
   }
   $('#top').innerHTML = h;
@@ -176,7 +171,7 @@ function viewTasks() {
     ['UPCOMING', open.filter((x) => x.due && x.due > t).sort((a, b) => a.due.localeCompare(b.due))], ['INBOX', open.filter((x) => !x.due)]];
   const done = S.tasks.filter((x) => x.done);
   let h = `<form class="add" data-f="quick"><input name="title" placeholder="Add a task…" autocomplete="off" maxlength="120"><button>ADD</button></form>`;
-  if (!S.tasks.length) h += `<div class="box empty">No tasks yet. Finishing tasks gives XP to your buddy critter.</div>`;
+  if (!S.tasks.length) h += `<div class="box empty">No tasks yet. Finishing tasks gives XP to your buddy Pokémon.</div>`;
   for (const [name, list] of groups) if (list.length) h += `<h2 class="${name === 'OVERDUE' ? 'late' : ''}">${name} · ${list.length}</h2><div class="box">${list.map(taskRow).join('')}</div>`;
   if (done.length) h += `<button class="link" data-a="toggledone">${showDone ? 'Hide' : 'Show'} completed (${done.length})</button>${showDone ? `<div class="box">${done.slice(-30).reverse().map(taskRow).join('')}</div><button class="link" data-a="cleardone">Clear completed</button>` : ''}`;
   return h;
@@ -185,7 +180,7 @@ const LV3 = ['', 'LOW', 'MED', 'HIGH'], DF3 = ['', 'EASY', 'MED', 'HARD'];
 function viewHabits() {
   const log = S.log[today()] || {};
   let h = `<h2>TODAY'S HABITS</h2>`;
-  if (!S.habits.length) h += `<div class="box empty">Create your daily habits. Finish them all for an Epic egg.<br>High priority → better shiny odds.<br>High difficulty → stronger hatch.</div>`;
+  if (!S.habits.length) h += `<div class="box empty">Create your daily habits. Finish them all for an Epic egg.<br>High priority → better shiny odds.<br>High difficulty → higher-level Pokémon.</div>`;
   else h += `<div class="box">${S.habits.map((x) => { const on = !!log[x.id], s = streak(x); return `<div class="row ${on ? 'done' : ''}">
     <button class="chk ${on ? 'on' : ''}" data-a="hdone" data-id="${x.id}">${on ? '✓' : ''}</button>
     <div class="body" data-a="hedit" data-id="${x.id}"><div class="t">${esc(x.name)}</div>
@@ -199,36 +194,43 @@ function viewHabits() {
 function critterCard(c, action = 'cview') {
   return `<div class="card" data-a="${action}" data-id="${c.id || ''}">${c.shiny ? '<span class="star" style="position:absolute;right:4px;top:2px;color:#d19a00">★</span>' : ''}${sprImg(c)}<b>${esc(nameOf(c))}</b>Lv${c.lvl} · ${statsOf(c).power}</div>`;
 }
+function battleTeam(team, label) {
+  return `<div class="side"><div class="px">${esc(label)}</div>${team.map((f) => {
+    const c = f.c, pct = f.max ? Math.max(0, Math.min(100, Math.round((f.hp / f.max) * 100))) : 100;
+    const col = pct > 50 ? 'var(--green)' : pct > 20 ? '#e0b01a' : 'var(--red)';
+    return `<div class="fighter ${pct <= 0 ? 'faint' : ''}">${sprImg(c)}<div style="flex:1;min-width:0"><div class="fname">${esc(nameOf(c))}</div><div class="hp"><i style="width:${pct}%;background:${col}"></i></div></div></div>`;
+  }).join('')}</div>`;
+}
 function viewMe() {
   const buddy = S.critters.find((c) => c.id === S.buddy), top = byPower(S.critters).slice(0, 6);
   const shinies = S.critters.filter((c) => c.shiny).length;
-  let h = `<div class="box"><div class="prof">${buddy ? sprImg(buddy) : `<img class="spr" src="${eggSprite(0, false)}" alt="">`}
+  let h = `<div class="box"><div class="prof"><img class="spr avatar" src="${trainerSprite()}" alt="">
     <div style="flex:1;min-width:0"><div class="nm">${esc(S.name)}</div>Trainer Lv ${trainerLevel()} · ${S.xp} XP<br>
-    ${buddy ? `Buddy: ${esc(nameOf(buddy))} Lv${buddy.lvl}<div class="xp"><i style="width:${Math.round((buddy.xp / xpNeed(buddy.lvl)) * 100)}%"></i></div>` : 'No buddy yet — hatch an egg!'}</div></div>
+    ${buddy ? `<span class="buddy">${sprImg(buddy)} Buddy: ${esc(nameOf(buddy))} Lv${buddy.lvl}</span><div class="xp"><i style="width:${Math.round((buddy.xp / xpNeed(buddy.lvl)) * 100)}%"></i></div>` : 'No buddy yet — hatch an egg!'}</div></div>
     <div class="stats"><div><b>${S.seen.length}/120</b>DEX</div><div><b>${S.eggCount}</b>EGGS</div><div><b>${shinies}</b>SHINY</div></div>
     <div class="btns"><button class="sec" data-a="rename">RENAME</button></div></div>`;
-  h += `<h2>TOP CRITTERS</h2>${top.length ? `<div class="team">${top.map((c) => critterCard(c)).join('')}</div>` : `<div class="box empty">Your strongest critters show up here.</div>`}`;
-  // brother / rival
-  h += `<h2>BROTHER LINK</h2><div class="box">`;
+  h += `<h2>TOP POKÉMON</h2>${top.length ? `<div class="team">${top.map((c) => critterCard(c)).join('')}</div>` : `<div class="box empty">Your strongest Pokémon show up here.</div>`}`;
+  // friend / rival
+  h += `<h2>FRIEND LINK</h2><div class="box">`;
   if (S.rival) {
     const r = S.rival, rt = byPower(r.c.map(([fam, lvl, shiny]) => ({ fam, lvl, shiny: !!shiny }))).slice(0, 3);
     h += `<div class="nm px" style="font-size:10px;margin-bottom:6px">${esc(r.n)} · Lv ${Math.floor(Math.sqrt(r.xp / 50)) + 1}</div>
-      Dex ${r.seen.length}/120 · ${r.eggs} eggs · ${r.c.length} critters · synced ${dueLabel(r.at)}<br>You: ${S.record.w}W – ${S.record.l}L
+      Dex ${r.seen.length}/120 · ${r.eggs} eggs · ${r.c.length} Pokémon · synced ${dueLabel(r.at)}<br>You: ${S.record.w}W – ${S.record.l}L
       <div class="team" style="margin-top:8px">${rt.map((c) => critterCard(c, 'none')).join('')}</div>
       <div class="btns"><button class="red" data-a="battle" ${S.critters.length && r.c.length ? '' : 'disabled'}>BATTLE</button><button class="sec" data-a="rivaldex">THEIR DEX</button></div>`;
-  } else h += `<div class="m" style="font-size:18px">Send your code to your brother and paste his here to see each other's critters and battle.</div>`;
+  } else h += `<div class="m" style="font-size:18px">Send your code to a friend and paste theirs here to compare Pokémon and battle.</div>`;
   h += `<div class="btns"><button data-a="share">SHARE MY CODE</button><button class="sec" data-a="import">PASTE CODE</button></div></div>`;
   // dex
-  h += `<h2>CRITTER DEX · ${S.seen.length}/120</h2><div class="grid">${dexGrid(S.seen, S.critters)}</div>
+  h += `<h2>POKÉDEX · ${S.seen.length}/120</h2><div class="grid">${dexGrid(S.seen, S.critters)}</div>
     <h2>DATA</h2><div class="btns"><button class="sec" data-a="backup">BACKUP</button><button class="sec" data-a="restore">RESTORE</button></div>`;
   return h;
 }
 function dexGrid(seen, critters) {
   let h = '';
-  for (let sp = 0; sp < 120; sp++) {
-    const fam = Math.floor(sp / 3), st = (sp % 3) + 1, got = seen.includes(sp);
+  for (const e of DEX) {
+    const { sp, fam, st, dex } = e, got = seen.includes(sp);
     const sh = got && critters.some((c) => c.shiny && species(c.fam, c.lvl) === sp);
-    h += `<div class="cell ${got ? '' : 'un'}" ${got ? `data-a="dview" data-sp="${sp}"` : ''}>${sh ? '<span class="star">★</span>' : ''}<img class="spr" src="${sprite(fam, st, sh)}" alt="">#${String(sp + 1).padStart(3, '0')}</div>`;
+    h += `<div class="cell ${got ? '' : 'un'}" ${got ? `data-a="dview" data-sp="${sp}"` : ''}>${sh ? '<span class="star">★</span>' : ''}<img class="spr" src="${sprite(fam, st, sh)}" alt="">#${String(dex).padStart(3, '0')}</div>`;
   }
   return h;
 }
@@ -239,7 +241,7 @@ function render() {
 }
 
 /* ---------- modal / toast ---------- */
-function modal(html) { $('#modal').innerHTML = `<div class="box">${html}</div>`; $('#modal').hidden = false; }
+function modal(html) { $('#toast').hidden = true; $('#modal').innerHTML = `<div class="box">${html}</div>`; $('#modal').hidden = false; }
 function closeModal() { $('#modal').hidden = true; $('#modal').innerHTML = ''; }
 let toastT;
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => (t.hidden = true), 2600); }
@@ -260,34 +262,34 @@ function habitForm(h) {
     <div class="btns"><button>SAVE</button><button type="button" class="sec" data-a="close">CANCEL</button>${h ? `<button type="button" class="red" data-a="hdel" data-id="${h.id}">DELETE</button>` : ''}</div></form>`);
 }
 function critterModal(c, owned) {
-  const s = statsOf(c), f = FAMILIES[c.fam], sp = species(c.fam, c.lvl);
-  modal(`<div class="center"><div class="px" style="font-size:8px">#${String(sp + 1).padStart(3, '0')} · ${RARITY[f[5]].toUpperCase()}</div>
-    ${sprImg(c, 'big')}<div class="px" style="font-size:12px;margin-bottom:6px">${c.shiny ? '★ ' : ''}${esc(nameOf(c))}</div>${typeTags(c.fam)}
-    <div style="margin-top:8px">${owned ? `Lv ${c.lvl} · hatched ${dueLabel(c.date)}` : `Line: ${f.slice(0, 3).join(' → ')}`}</div>
+  const s = statsOf(c), f = FAMILIES[c.fam];
+  modal(`<div class="center"><div class="px" style="font-size:8px">#${String(dexOf(c)).padStart(3, '0')} · ${RARITY[f.r].toUpperCase()}</div>
+    ${sprImg(c, 'big')}<div class="px" style="font-size:12px;margin-bottom:6px">${c.shiny ? '★ ' : ''}${esc(nameOf(c))}</div>${typeTags(c)}
+    <div style="margin-top:8px">${owned ? `Lv ${c.lvl} · hatched ${dueLabel(c.date)}` : `Line: ${f.n.join(' → ')}`}</div>
     ${owned ? `<div class="stats"><div><b>${s.hp}</b>HP</div><div><b>${s.atk}</b>ATK</div><div><b>${s.spd}</b>SPD</div></div>
     <div style="margin-top:8px">Evolves at Lv 15 and Lv 30. Buddies earn XP from your tasks and habits.</div>` : ''}</div>
     <div class="btns">${owned && S.buddy !== c.id ? `<button data-a="buddy" data-id="${c.id}">MAKE BUDDY</button>` : ''}${owned && S.critters.length > 1 ? `<button class="red" data-a="release" data-id="${c.id}">RELEASE</button>` : ''}<button class="sec" data-a="close">CLOSE</button></div>`);
 }
 function hatchModal(res) {
-  modal(`<div class="center"><div class="px" style="font-size:10px">THE EGG IS HATCHING…</div><img class="spr big shake" src="${eggSprite(res.tier, res.buffed)}" alt=""></div>`);
+  modal(`<div class="center"><div class="px" style="font-size:10px">THE EGG IS HATCHING…</div><img class="spr big eggimg t${res.tier} ${res.buffed ? 'buffed' : ''} shake" src="sprites/egg.png" alt=""></div>`);
   setTimeout(() => {
     const c = res.c;
     modal(`<div class="center"><div class="px r${res.tier}" style="font-size:9px;text-shadow:1px 1px 0 #2b2540">${res.buffed ? '★ BUFFED ' : ''}${RARITY[res.tier].toUpperCase()} EGG</div>
-      ${sprImg(c, 'big pop')}<div class="px" style="font-size:12px;margin-bottom:6px">${c.shiny ? '★ SHINY ' : ''}${esc(nameOf(c))}</div>${typeTags(c.fam)}
-      <div style="margin-top:8px">Lv ${c.lvl} · Power ${statsOf(c).power}${res.isNew ? ' · <b>NEW DEX ENTRY!</b>' : ''}</div></div>
+      ${sprImg(c, 'big pop')}<div class="px" style="font-size:12px;margin-bottom:6px">${c.shiny ? '★ SHINY ' : ''}${esc(nameOf(c))}</div>${typeTags(c)}
+      <div style="margin-top:8px"><span class="r${FAMILIES[c.fam].r}"><b>${RARITY[FAMILIES[c.fam].r].toUpperCase()}</b></span> · Lv ${c.lvl} · Power ${statsOf(c).power}${res.isNew ? ' · <b>NEW DEX ENTRY!</b>' : ''}</div></div>
       <div class="btns"><button data-a="close">NICE!</button></div>`);
   }, 1400);
 }
 
-/* ---------- brother code (no server: copy/paste or link) ---------- */
+/* ---------- friend code (no server: copy/paste or link) ---------- */
 function b64(s) { return btoa(unescape(encodeURIComponent(s))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
 function unb64(s) { return decodeURIComponent(escape(atob(s.replace(/-/g, '+').replace(/_/g, '/')))); }
 function myCode() {
   const c = byPower(S.critters).slice(0, 60).map((x) => [x.fam, x.lvl, x.shiny ? 1 : 0]);
-  return 'HD1.' + b64(JSON.stringify({ n: S.name, xp: S.xp, eggs: S.eggCount, seen: S.seen, c, at: today() }));
+  return 'HD2.' + b64(JSON.stringify({ n: S.name, xp: S.xp, eggs: S.eggCount, seen: S.seen, c, at: today() }));
 }
 function parseCode(raw) {
-  const m = String(raw).match(/HD1\.([A-Za-z0-9_-]+)/); if (!m) throw new Error('bad');
+  const m = String(raw).match(/HD2\.([A-Za-z0-9_-]+)/); if (!m) throw new Error('bad');
   const o = JSON.parse(unb64(m[1]));
   const int = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
   if (typeof o.n !== 'string' || !Array.isArray(o.c) || !Array.isArray(o.seen)) throw new Error('bad');
@@ -298,27 +300,40 @@ function importCode(raw) {
   try { S.rival = parseCode(raw); save(); closeModal(); render(); toast(`Linked with ${S.rival.n}!`); } catch (e) { toast("That code doesn't look right."); }
 }
 function typeMult(a, d) {
-  const A = typesOf(a.fam), D = typesOf(d.fam);
-  if (A.some((t) => D.some((u) => TYPES[t].beats.includes(u)))) return 1.5;
-  if (D.some((t) => A.some((u) => TYPES[t].beats.includes(u)))) return 0.67;
-  return 1;
+  const A = typesOf(a), D = typesOf(d);
+  let m = 1;
+  for (const t of A) for (const u of D) {
+    const row = TYPE_CHART[t];
+    if (row.imm.includes(u)) m *= 0;
+    else if (row.se.includes(u)) m *= 2;
+    else if (row.nve.includes(u)) m *= 0.5;
+  }
+  return m;
 }
 function simulate(me, them) {                                   // auto-battle, 3v3, same result all day for the same teams
   const rnd = seeded(today() + [me.name, them.name].sort().join('|'));
-  const mk = (t) => byPower(t.list).slice(0, 3).map((c) => ({ c, s: statsOf(c), hp: statsOf(c).hp, o: t.name }));
-  const A = mk(me), B = mk(them), log = [];
-  while (A.length && B.length) {
+  const mk = (t) => byPower(t.list).slice(0, 3).map((c) => { const s = statsOf(c); return { c, s, hp: s.hp, max: s.hp, o: t.name }; });
+  const A0 = mk(me), B0 = mk(them), A = [...A0], B = [...B0], log = [];
+  let rounds = 0;
+  while (A.length && B.length && rounds++ < 100) {
     const a = A[0], b = B[0], order = a.s.spd === b.s.spd ? (rnd() < 0.5 ? [a, b] : [b, a]) : a.s.spd > b.s.spd ? [a, b] : [b, a];
     for (const x of order) {
       const y = x === a ? b : a; if (x.hp <= 0 || y.hp <= 0) continue;
-      const m = typeMult(x.c, y.c), dmg = Math.max(1, Math.round(x.s.atk * 0.45 * m * (0.85 + rnd() * 0.15)));
+      const m = typeMult(x.c, y.c), dmg = m === 0 ? 0 : Math.max(1, Math.round(x.s.atk * 0.45 * m * (0.85 + rnd() * 0.15)));
       y.hp -= dmg;
-      log.push(`${esc(x.o)}'s ${esc(nameOf(x.c))} hits ${esc(nameOf(y.c))} for ${dmg}${m > 1 ? ' — super effective!' : m < 1 ? ' — resisted.' : '.'}`);
+      if (m === 0) log.push(`${esc(x.o)}'s ${esc(nameOf(x.c))} attacks ${esc(nameOf(y.c))}, but it had no effect!`);
+      else log.push(`${esc(x.o)}'s ${esc(nameOf(x.c))} hits ${esc(nameOf(y.c))} for ${dmg}${m > 1 ? ' — super effective!' : m < 1 ? ' — resisted.' : '.'}`);
       if (y.hp <= 0) log.push(`<b>${esc(y.o)}'s ${esc(nameOf(y.c))} fainted!</b>`);
     }
     if (a.hp <= 0) A.shift(); if (b.hp <= 0) B.shift();
   }
-  return { win: A.length > 0, log };
+  if (A.length && B.length) {
+    const hp = (t) => t.reduce((s, x) => s + Math.max(0, x.hp), 0);
+    const win = hp(A) >= hp(B);
+    log.push(`<b>Time! ${win ? 'You win' : 'You lose'} on remaining HP.</b>`);
+    return { win, log, A: A0, B: B0 };
+  }
+  return { win: A.length > 0, log, A: A0, B: B0 };
 }
 
 /* ---------- events ---------- */
@@ -357,16 +372,19 @@ document.addEventListener('click', (e) => {
   else if (a === 'rename') modal(`<form data-f="rename"><h2 style="margin-top:0">TRAINER NAME</h2><input name="name" value="${esc(S.name)}" maxlength="20" required><div class="btns"><button>SAVE</button><button type="button" class="sec" data-a="close">CANCEL</button></div></form>`);
   else if (a === 'share') {
     const code = myCode(), link = location.href.split('#')[0] + '#' + code;
-    modal(`<h2 style="margin-top:0">MY TRAINER CODE</h2>Send this to your brother. Re-send whenever you hatch something new.<div class="code" style="margin-top:8px">${code}</div>
+    modal(`<h2 style="margin-top:0">MY TRAINER CODE</h2>Send this to a friend. Re-send whenever you hatch something new.<div class="code" style="margin-top:8px">${code}</div>
       <div class="btns"><button data-a="copy" data-v="${code}">COPY CODE</button><button class="sec" data-a="copy" data-v="${esc(link)}">COPY LINK</button><button class="sec" data-a="close">CLOSE</button></div>`);
   }
   else if (a === 'copy') { (navigator.clipboard ? navigator.clipboard.writeText(el.dataset.v) : Promise.reject()).then(() => toast('Copied!'), () => toast('Select the code and copy it manually.')); }
-  else if (a === 'import') modal(`<form data-f="import"><h2 style="margin-top:0">PASTE BROTHER'S CODE</h2><input name="code" placeholder="HD1.…" required autocomplete="off"><div class="btns"><button>LINK</button><button type="button" class="sec" data-a="close">CANCEL</button></div></form>`);
+  else if (a === 'import') modal(`<form data-f="import"><h2 style="margin-top:0">PASTE FRIEND'S CODE</h2><input name="code" placeholder="HD2.…" required autocomplete="off"><div class="btns"><button>LINK</button><button type="button" class="sec" data-a="close">CANCEL</button></div></form>`);
   else if (a === 'rivaldex') { const r = S.rival; modal(`<h2 style="margin-top:0">${esc(r.n)}'S DEX · ${r.seen.length}/120</h2><div class="grid">${dexGrid(r.seen, r.c.map(([fam, lvl, shiny]) => ({ fam, lvl, shiny: !!shiny }))).replace(/data-a="dview"/g, '')}</div><div class="btns"><button class="sec" data-a="close">CLOSE</button></div>`); }
   else if (a === 'battle') {
-    const r = S.rival, res = simulate({ name: S.name, list: S.critters }, { name: r.n === S.name ? r.n + ' (bro)' : r.n, list: r.c.map(([fam, lvl, shiny]) => ({ fam, lvl, shiny: !!shiny })) });
+    const r = S.rival, theirList = r.c.map(([fam, lvl, shiny]) => ({ fam, lvl, shiny: !!shiny }));
+    const res = simulate({ name: S.name, list: S.critters }, { name: r.n === S.name ? r.n + ' (friend)' : r.n, list: theirList });
     const counted = S.lastBattle !== today(); if (counted) { S.lastBattle = today(); res.win ? S.record.w++ : S.record.l++; save(); render(); }
-    modal(`<h2 style="margin-top:0" class="${res.win ? '' : 'late'}">${res.win ? 'YOU WIN!' : 'YOU LOSE…'}</h2><div class="log">${res.log.map((l) => `<p>${l}</p>`).join('')}</div>
+    modal(`<h2 style="margin-top:0" class="${res.win ? '' : 'late'}">${res.win ? 'YOU WIN!' : 'YOU LOSE…'}</h2>
+      <div class="battle">${battleTeam(res.A, 'YOU')}<div class="vs">VS</div>${battleTeam(res.B, r.n)}</div>
+      <div class="log">${res.log.map((l) => `<p>${l}</p>`).join('')}</div>
       <div style="margin-top:8px">${counted ? 'Result recorded.' : 'Already battled today — one counted battle per day.'} Swap fresh codes to battle with updated teams.</div><div class="btns"><button data-a="close">OK</button></div>`);
   }
   else if (a === 'backup') { const blob = new Blob([JSON.stringify(S)], { type: 'application/json' }), u = URL.createObjectURL(blob), l = document.createElement('a'); l.href = u; l.download = `hatchday-${today()}.json`; l.click(); URL.revokeObjectURL(u); }
@@ -388,9 +406,9 @@ document.addEventListener('submit', (e) => {
 });
 
 /* ---------- boot ---------- */
-if (location.hash.includes('HD1.')) {
+if (location.hash.includes('HD2.')) {
   const raw = location.hash; history.replaceState(null, '', location.pathname);
-  try { const r = parseCode(raw); tab = 'me'; setTimeout(() => modal(`<h2 style="margin-top:0">LINK WITH ${esc(r.n)}?</h2>This saves their latest critters on this device.<div class="btns"><button data-a="linkgo">LINK</button><button class="sec" data-a="close">NO</button></div>`), 0);
+  try { const r = parseCode(raw); tab = 'me'; setTimeout(() => modal(`<h2 style="margin-top:0">LINK WITH ${esc(r.n)}?</h2>This saves their latest Pokémon on this device.<div class="btns"><button data-a="linkgo">LINK</button><button class="sec" data-a="close">NO</button></div>`), 0);
     document.addEventListener('click', (e) => { if (e.target.dataset && e.target.dataset.a === 'linkgo') importCode(raw); }); } catch (e) { /* ignore bad links */ }
 }
 render();
