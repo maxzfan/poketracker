@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#2b2540">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Hatchday</title>
+<link rel="manifest" href="manifest.json">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=VT323&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <header id="top"></header>
+  <main id="view"></main>
+  <nav id="tabs">
+    <button data-a="tab" data-tab="tasks"><span class="ico">☑</span>TASKS</button>
+    <button data-a="tab" data-tab="habits"><span class="ico">↻</span>HABITS</button>
+    <button data-a="tab" data-tab="me"><span class="ico">☺</span>ME</button>
+  </nav>
+</div>
+<div id="modal" hidden></div>
+<div id="toast" hidden></div>
+<script src="data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
