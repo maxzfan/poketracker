@@ -1,5 +1,5 @@
-/* Hatchday — retro task + habit tracker with hatchable Pokémon. No server: all data lives on this device. */
-const KEY = 'hatchday.v2';
+/* PokéTracker — retro task + habit tracker with hatchable Pokémon. No server: all data lives on this device. */
+const KEY = 'poketracker.v1';
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const uid = () => Math.random().toString(36).slice(2, 9);
@@ -7,19 +7,92 @@ const dkey = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).
 const addDays = (key, n) => { const [y, m, d] = key.split('-').map(Number); return dkey(new Date(y, m - 1, d + n)); };
 const today = () => dkey();
 
+/* ---------- Pokémon model ---------- */
+const validSp = (sp) => Number.isInteger(sp) && sp >= 0 && sp < POKEMON.length;
+const CHILDREN = Array.from({ length: POKEMON.length }, () => []);
+const PARENT = new Array(POKEMON.length).fill(-1);
+for (const [a, b] of EVOLUTIONS) { CHILDREN[a].push(b); PARENT[b] = a; }
+const DEPTH = new Array(POKEMON.length).fill(0);
+for (let i = 0; i < POKEMON.length; i++) { let p = i, d = 0; while (PARENT[p] >= 0) { d++; p = PARENT[p]; } DEPTH[i] = d; }
+const EVO_LEVEL = [15, 30];
+const EGG_ROOTS = [0, 1, 2, 3, 4].map((r) => POKEMON.map((p, i) => i).filter((i) => PARENT[i] < 0 && POKEMON[i][6] === r));
+const GEN_MAX = [151, 251, 386, 493, 649, 721, 809, 905, 1025];
+const genOf = (dex) => 1 + GEN_MAX.findIndex((m) => dex <= m);
+
+// Species ids from the earlier 120-slot roster, used to migrate hatchday.v2 saves.
+const V2_SPECIES = [0,1,2,3,4,5,6,7,8,9,10,11,15,16,17,28,29,30,31,32,33,42,43,44,59,60,61,62,63,64,65,66,67,73,74,75,80,81,461,91,92,93,110,111,463,115,116,229,146,147,148,151,152,153,154,155,156,157,158,159,178,179,180,186,187,188,219,220,472,245,246,247,251,252,253,254,255,256,257,258,259,269,270,271,279,280,281,303,304,305,327,328,329,370,371,372,373,374,375,386,387,388,389,390,391,392,393,394,395,396,397,402,403,404,442,443,444,632,633,634];
+
 /* ---------- state ---------- */
 const blank = () => ({ name: 'Trainer', tasks: [], habits: [], log: {}, eggs: {}, eggCount: 0, critters: [], seen: [], buddy: null, xp: 0, rival: null, record: { w: 0, l: 0 }, lastBattle: null });
+
+function normalizeCritter(c) {
+  if (!c || typeof c !== 'object' || !validSp(c.sp)) return null;
+  return {
+    id: c.id || uid(), sp: c.sp,
+    lvl: Math.max(1, Math.min(60, Math.floor(+c.lvl) || 1)),
+    xp: Math.max(0, +c.xp || 0), shiny: !!c.shiny,
+    date: /^\d{4}-\d\d-\d\d$/.test(c.date) ? c.date : today(),
+  };
+}
+function normalizeRival(r) {
+  if (!r || typeof r !== 'object') return null;
+  return {
+    ...r,
+    seen: [...new Set((Array.isArray(r.seen) ? r.seen : []).filter(validSp))],
+    c: (Array.isArray(r.c) ? r.c : []).filter((x) => Array.isArray(x) && validSp(x[0]) && Number.isInteger(x[1]) && x[1] >= 1 && x[1] <= 60).slice(0, 60)
+      .map((x) => [x[0], x[1], x[2] ? 1 : 0]),
+  };
+}
+function normalizeCurrent(raw) {
+  const s = Object.assign(blank(), raw);
+  s.critters = (Array.isArray(raw.critters) ? raw.critters : []).map(normalizeCritter).filter(Boolean);
+  s.seen = [...new Set((Array.isArray(raw.seen) ? raw.seen : []).filter(validSp))];
+  s.rival = normalizeRival(raw.rival);
+  return s;
+}
+function migrateV2(raw) {
+  const s = Object.assign(blank(), raw);
+  const mapSeen = (sp) => (Number.isInteger(sp) && sp >= 0 && sp < 120 ? V2_SPECIES[sp] : sp);
+  s.critters = (Array.isArray(raw.critters) ? raw.critters : []).map((c) => {
+    if (!c) return null;
+    if (validSp(c.sp)) return normalizeCritter(c);
+    if (!Number.isInteger(c.fam) || c.fam < 0 || c.fam >= 40) return null;
+    const stage = c.lvl >= 30 ? 3 : c.lvl >= 15 ? 2 : 1;
+    return normalizeCritter({ ...c, sp: V2_SPECIES[c.fam * 3 + stage - 1] });
+  }).filter(Boolean);
+  s.seen = [...new Set((Array.isArray(raw.seen) ? raw.seen : []).map(mapSeen).filter(validSp))];
+  if (raw.rival) {
+    const r = raw.rival;
+    const oldCode = (x) => {
+      if (!Array.isArray(x) || !Number.isInteger(x[0]) || x[0] < 0 || x[0] >= 40) return x;
+      const lvl = Math.max(1, Math.min(60, +x[1] || 1));
+      const stage = lvl >= 30 ? 3 : lvl >= 15 ? 2 : 1;
+      return [V2_SPECIES[x[0] * 3 + stage - 1], lvl, x[2] ? 1 : 0];
+    };
+    s.rival = normalizeRival({
+      ...r,
+      seen: (Array.isArray(r.seen) ? r.seen : []).map(mapSeen),
+      c: (Array.isArray(r.c) ? r.c : []).map(oldCode),
+    });
+  }
+  return s;
+}
+
 let S = blank();
 try {
   const saved = localStorage.getItem(KEY);
-  if (saved) S = Object.assign(blank(), JSON.parse(saved));
+  if (saved) S = normalizeCurrent(JSON.parse(saved));
   else {
-    const old = JSON.parse(localStorage.getItem('hatchday.v1') || 'null');
-    if (old) S = Object.assign(blank(), { name: old.name || 'Trainer', tasks: old.tasks || [], habits: old.habits || [], log: old.log || {}, xp: old.xp || 0 });
+    const old2 = JSON.parse(localStorage.getItem('hatchday.v2') || 'null');
+    if (old2) { S = migrateV2(old2); localStorage.setItem(KEY, JSON.stringify(S)); }
+    else {
+      const old = JSON.parse(localStorage.getItem('hatchday.v1') || 'null');
+      if (old) S = Object.assign(blank(), { name: old.name || 'Trainer', tasks: old.tasks || [], habits: old.habits || [], log: old.log || {}, xp: old.xp || 0 });
+    }
   }
 } catch (e) { /* start fresh */ }
 const save = () => localStorage.setItem(KEY, JSON.stringify(S));
-let tab = 'tasks', showDone = false;
+let tab = 'tasks', showDone = false, dexQuery = '', dexGen = 0;
 
 /* ---------- rng / hash ---------- */
 function hash(a, b, c) {
@@ -33,29 +106,40 @@ function seeded(str) {
   return () => { s |= 0; s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
 
-/* ---------- Pokémon model ---------- */
-const stageOf = (lvl) => (lvl >= 30 ? 3 : lvl >= 15 ? 2 : 1);
-const species = (fam, lvl) => fam * 3 + stageOf(lvl) - 1;       // 0..119
-const nameOf = (c) => FAMILIES[c.fam].n[stageOf(c.lvl) - 1];
-const dexOf = (c) => FAMILIES[c.fam].d[stageOf(c.lvl) - 1];
-const typesOf = (c) => FAMILIES[c.fam].t[stageOf(c.lvl) - 1];
+/* ---------- stats / evolution ---------- */
 const xpNeed = (lvl) => 40 + lvl * 10;
 function statsOf(c) {
-  const r = FAMILIES[c.fam].r, st = stageOf(c.lvl);
-  const base = (i) => 40 + Math.floor(hash(c.fam, i, 77) * 30) + r * 8;
-  const mul = (1 + 0.5 * (st - 1)) * (1 + c.lvl / 20) * (c.shiny ? 1.05 : 1);
-  const hp = Math.floor(base(1) * mul * 1.5), atk = Math.floor(base(2) * mul), spd = Math.floor(base(3) * mul);
+  const row = POKEMON[c.sp];
+  const mul = (1 + c.lvl / 40) * (c.shiny ? 1.05 : 1);
+  const hp = Math.round(row[3] * 1.5 * mul), atk = Math.round(row[4] * mul), spd = Math.round(row[5] * mul);
   return { hp, atk, spd, power: hp + atk + spd };
 }
 const byPower = (list) => [...list].sort((a, b) => statsOf(b).power - statsOf(a).power);
-function markSeen(c) { const sp = species(c.fam, c.lvl); if (!S.seen.includes(sp)) { S.seen.push(sp); return true; } return false; }
-const DEX = FAMILIES.flatMap((f, fam) => f.d.map((dex, i) => ({ sp: fam * 3 + i, fam, st: i + 1, dex }))).sort((a, b) => a.dex - b.dex);
+const nameOf = (c) => POKEMON[c.sp][0];
+const typesOf = (c) => POKEMON[c.sp][2];
+const dexOf = (c) => c.sp + 1;
+function markSeen(c) { if (!S.seen.includes(c.sp)) { S.seen.push(c.sp); return true; } return false; }
+function pickChild(c, kids) {
+  if (kids.length === 1) return kids[0];
+  let h = 0; for (const ch of String(c.id || '')) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return kids[(h + c.sp * 7 + c.lvl) % kids.length];
+}
+function autoEvolve(c) {
+  for (let guard = 0; guard < 4; guard++) {
+    const need = EVO_LEVEL[DEPTH[c.sp]]; if (need === undefined || c.lvl < need) break;
+    const kids = CHILDREN[c.sp]; if (!kids.length) break;
+    c.sp = pickChild(c, kids);
+  }
+}
+function evoInfo(sp) {
+  const parent = PARENT[sp], kids = CHILDREN[sp], parts = [];
+  if (parent >= 0) parts.push(`Evolves from ${POKEMON[parent][0]} at Lv ${EVO_LEVEL[DEPTH[parent]]}.`);
+  if (kids.length) parts.push(`Evolves into ${kids.map((k) => POKEMON[k][0]).join(' / ')} at Lv ${EVO_LEVEL[DEPTH[sp]]}.`);
+  return parts.length ? parts.join(' ') : 'Does not evolve.';
+}
 
 /* ---------- sprites ---------- */
-const slug = (name) => name.toLowerCase().replace('♀', '-f').replace('♂', '-m').replace(/[^a-z0-9-]/g, '');
-function sprite(fam, stage, shiny) {
-  return `sprites/${shiny ? 'shiny' : 'normal'}/${slug(FAMILIES[fam].n[stage - 1])}.png`;
-}
+const spriteFor = (sp, shiny) => `sprites/${shiny ? 'shiny' : 'normal'}/${POKEMON[sp][1]}.png`;
 const cache = {};
 function paint(key, fn) {
   if (cache[key]) return cache[key];
@@ -85,7 +169,7 @@ function trainerSprite() {
     box(4, 15, 6, 15, shoe); box(9, 15, 11, 15, shoe);
   });
 }
-const sprImg = (c, cls = '') => `<img class="spr ${cls}" src="${sprite(c.fam, stageOf(c.lvl), c.shiny)}" alt="">`;
+const sprImg = (c, cls = '') => `<img class="spr ${cls}" src="${spriteFor(c.sp, c.shiny)}" alt="">`;
 const typeTags = (c) => typesOf(c).map((t) => `<span class="ty" style="background:${TYPES[t].c}">${t.toUpperCase()}</span>`).join('');
 
 /* ---------- habits / eggs ---------- */
@@ -105,13 +189,14 @@ function hatch(date) {
   const tier = Math.min(4, tierOf(p.pct) + (buffed ? 1 : 0));
   const w = EGG_POOL[tier]; let roll = Math.random() * 100, rar = 0;
   for (let i = 0; i < 5; i++) { if (roll < w[i]) { rar = i; break; } roll -= w[i]; }
-  const pool = FAMILIES.map((f, i) => i).filter((i) => FAMILIES[i].r === rar);
-  const fam = pool[Math.floor(Math.random() * pool.length)];
+  const pool = EGG_ROOTS[rar];
+  const root = pool[Math.floor(Math.random() * pool.length)];
   const avgDiff = p.done.reduce((s, h) => s + h.diff, 0) / p.done.length;       // harder habits => higher level
-  const lvl = EGG_LEVEL[tier] + Math.round((avgDiff - 1) * 3) + (buffed ? 5 : 0);
+  const lvl = Math.max(1, EGG_LEVEL[tier] + Math.round((avgDiff - 1) * 3) + (buffed ? 5 : 0));
   let chance = 0.02 + p.done.reduce((s, h) => s + (h.prio - 1) * 0.015, 0);     // higher priority => shinier
   if (buffed) chance *= 2;
-  const c = { id: uid(), fam, lvl, xp: 0, shiny: Math.random() < Math.min(0.3, chance), date };
+  const c = { id: uid(), sp: root, lvl, xp: 0, shiny: Math.random() < Math.min(0.3, chance), date };
+  autoEvolve(c);
   S.critters.push(c); const isNew = markSeen(c);
   if (!S.buddy) S.buddy = c.id;
   S.eggs[date] = { tier, buffed, id: c.id }; S.eggCount++; save();
@@ -120,10 +205,12 @@ function hatch(date) {
 function gainXp(n) {
   S.xp += n;
   const b = S.critters.find((c) => c.id === S.buddy); if (!b) return;
-  const before = stageOf(b.lvl), old = nameOf(b);
+  const before = b.sp, old = nameOf(b);
   b.xp += n; while (b.xp >= xpNeed(b.lvl) && b.lvl < 60) { b.xp -= xpNeed(b.lvl); b.lvl++; }
-  markSeen(b);
-  toast(stageOf(b.lvl) > before ? `${old} evolved into ${nameOf(b)}!` : `+${n} XP → ${nameOf(b)} Lv${b.lvl}`);
+  autoEvolve(b);
+  const evolved = b.sp !== before;
+  if (evolved) markSeen(b);
+  toast(evolved ? `${old} evolved into ${nameOf(b)}!` : `+${n} XP → ${nameOf(b)} Lv${b.lvl}`);
 }
 function streak(h) {
   let d = today(), n = 0; if (!(S.log[d] || {})[h.id]) d = addDays(d, -1);
@@ -207,32 +294,47 @@ function viewMe() {
   let h = `<div class="box"><div class="prof"><img class="spr avatar" src="${trainerSprite()}" alt="">
     <div style="flex:1;min-width:0"><div class="nm">${esc(S.name)}</div>Trainer Lv ${trainerLevel()} · ${S.xp} XP<br>
     ${buddy ? `<span class="buddy">${sprImg(buddy)} Buddy: ${esc(nameOf(buddy))} Lv${buddy.lvl}</span><div class="xp"><i style="width:${Math.round((buddy.xp / xpNeed(buddy.lvl)) * 100)}%"></i></div>` : 'No buddy yet — hatch an egg!'}</div></div>
-    <div class="stats"><div><b>${S.seen.length}/120</b>DEX</div><div><b>${S.eggCount}</b>EGGS</div><div><b>${shinies}</b>SHINY</div></div>
+    <div class="stats"><div><b>${S.seen.length}/${POKEMON.length}</b>DEX</div><div><b>${S.eggCount}</b>EGGS</div><div><b>${shinies}</b>SHINY</div></div>
     <div class="btns"><button class="sec" data-a="rename">RENAME</button></div></div>`;
   h += `<h2>TOP POKÉMON</h2>${top.length ? `<div class="team">${top.map((c) => critterCard(c)).join('')}</div>` : `<div class="box empty">Your strongest Pokémon show up here.</div>`}`;
   // friend / rival
   h += `<h2>FRIEND LINK</h2><div class="box">`;
   if (S.rival) {
-    const r = S.rival, rt = byPower(r.c.map(([fam, lvl, shiny]) => ({ fam, lvl, shiny: !!shiny }))).slice(0, 3);
+    const r = S.rival, rt = byPower(r.c.map(([sp, lvl, shiny]) => ({ sp, lvl, shiny: !!shiny }))).slice(0, 3);
     h += `<div class="nm px" style="font-size:10px;margin-bottom:6px">${esc(r.n)} · Lv ${Math.floor(Math.sqrt(r.xp / 50)) + 1}</div>
-      Dex ${r.seen.length}/120 · ${r.eggs} eggs · ${r.c.length} Pokémon · synced ${dueLabel(r.at)}<br>You: ${S.record.w}W – ${S.record.l}L
+      Dex ${r.seen.length}/${POKEMON.length} · ${r.eggs} eggs · ${r.c.length} Pokémon · synced ${dueLabel(r.at)}<br>You: ${S.record.w}W – ${S.record.l}L
       <div class="team" style="margin-top:8px">${rt.map((c) => critterCard(c, 'none')).join('')}</div>
       <div class="btns"><button class="red" data-a="battle" ${S.critters.length && r.c.length ? '' : 'disabled'}>BATTLE</button><button class="sec" data-a="rivaldex">THEIR DEX</button></div>`;
   } else h += `<div class="m" style="font-size:18px">Send your code to a friend and paste theirs here to compare Pokémon and battle.</div>`;
   h += `<div class="btns"><button data-a="share">SHARE MY CODE</button><button class="sec" data-a="import">PASTE CODE</button></div></div>`;
   // dex
-  h += `<h2>POKÉDEX · ${S.seen.length}/120</h2><div class="grid">${dexGrid(S.seen, S.critters)}</div>
+  const genOpts = Array.from({ length: 9 }, (_, i) => `<option value="${i + 1}" ${dexGen === i + 1 ? 'selected' : ''}>Gen ${i + 1}</option>`).join('');
+  h += `<h2>POKÉDEX · ${S.seen.length}/${POKEMON.length}</h2>
+    <div class="dexctrl"><input id="dexq" placeholder="Search name or #…" autocomplete="off" value="${esc(dexQuery)}"><select id="dexgen" aria-label="Filter by generation"><option value="0" ${dexGen === 0 ? 'selected' : ''}>All gens</option>${genOpts}</select></div>
+    <div class="grid" id="dexgrid">${dexGrid(S.seen, S.critters, dexQuery, dexGen)}</div>
     <h2>DATA</h2><div class="btns"><button class="sec" data-a="backup">BACKUP</button><button class="sec" data-a="restore">RESTORE</button></div>`;
   return h;
 }
-function dexGrid(seen, critters) {
+function dexGrid(seen, critters, query = '', gen = 0) {
+  const seenSet = new Set(seen), shinySet = new Set(critters.filter((c) => c.shiny).map((c) => c.sp));
+  const q = String(query || '').trim().toLowerCase().replace(/^#/, '');
+  const numeric = /^\d+$/.test(q) ? Number(q) : null;
   let h = '';
-  for (const e of DEX) {
-    const { sp, fam, st, dex } = e, got = seen.includes(sp);
-    const sh = got && critters.some((c) => c.shiny && species(c.fam, c.lvl) === sp);
-    h += `<div class="cell ${got ? '' : 'un'}" ${got ? `data-a="dview" data-sp="${sp}"` : ''}>${sh ? '<span class="star">★</span>' : ''}<img class="spr" src="${sprite(fam, st, sh)}" alt="">#${String(dex).padStart(3, '0')}</div>`;
+  for (let sp = 0; sp < POKEMON.length; sp++) {
+    const dex = sp + 1;
+    if (gen && genOf(dex) !== gen) continue;
+    if (q) {
+      const name = POKEMON[sp][0].toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+      if (numeric !== null ? dex !== numeric : !name.includes(q)) continue;
+    }
+    const got = seenSet.has(sp), sh = got && shinySet.has(sp);
+    h += `<div class="cell ${got ? '' : 'un'}" title="${esc(POKEMON[sp][0])}" ${got ? `data-a="dview" data-sp="${sp}"` : ''}>${sh ? '<span class="star">★</span>' : ''}<img class="spr" loading="lazy" decoding="async" src="${spriteFor(sp, sh)}" alt="">#${String(dex).padStart(3, '0')}</div>`;
   }
-  return h;
+  return h || `<div class="box empty" style="grid-column:1/-1">No Pokémon match that search.</div>`;
+}
+function refreshDexGrid() {
+  const g = $('#dexgrid');
+  if (g) g.innerHTML = dexGrid(S.seen, S.critters, dexQuery, dexGen);
 }
 function render() {
   renderTop();
@@ -262,12 +364,12 @@ function habitForm(h) {
     <div class="btns"><button>SAVE</button><button type="button" class="sec" data-a="close">CANCEL</button>${h ? `<button type="button" class="red" data-a="hdel" data-id="${h.id}">DELETE</button>` : ''}</div></form>`);
 }
 function critterModal(c, owned) {
-  const s = statsOf(c), f = FAMILIES[c.fam];
-  modal(`<div class="center"><div class="px" style="font-size:8px">#${String(dexOf(c)).padStart(3, '0')} · ${RARITY[f.r].toUpperCase()}</div>
+  const s = statsOf(c), row = POKEMON[c.sp];
+  modal(`<div class="center"><div class="px" style="font-size:8px">#${String(dexOf(c)).padStart(3, '0')} · GEN ${genOf(dexOf(c))} · ${RARITY[row[6]].toUpperCase()}</div>
     ${sprImg(c, 'big')}<div class="px" style="font-size:12px;margin-bottom:6px">${c.shiny ? '★ ' : ''}${esc(nameOf(c))}</div>${typeTags(c)}
-    <div style="margin-top:8px">${owned ? `Lv ${c.lvl} · hatched ${dueLabel(c.date)}` : `Line: ${f.n.join(' → ')}`}</div>
+    <div style="margin-top:8px">${owned ? `Lv ${c.lvl} · hatched ${dueLabel(c.date)}` : evoInfo(c.sp)}</div>
     ${owned ? `<div class="stats"><div><b>${s.hp}</b>HP</div><div><b>${s.atk}</b>ATK</div><div><b>${s.spd}</b>SPD</div></div>
-    <div style="margin-top:8px">Evolves at Lv 15 and Lv 30. Buddies earn XP from your tasks and habits.</div>` : ''}</div>
+    <div style="margin-top:8px">${evoInfo(c.sp)} Buddies earn XP from your tasks and habits.</div>` : ''}</div>
     <div class="btns">${owned && S.buddy !== c.id ? `<button data-a="buddy" data-id="${c.id}">MAKE BUDDY</button>` : ''}${owned && S.critters.length > 1 ? `<button class="red" data-a="release" data-id="${c.id}">RELEASE</button>` : ''}<button class="sec" data-a="close">CLOSE</button></div>`);
 }
 function hatchModal(res) {
@@ -276,7 +378,7 @@ function hatchModal(res) {
     const c = res.c;
     modal(`<div class="center"><div class="px r${res.tier}" style="font-size:9px;text-shadow:1px 1px 0 #2b2540">${res.buffed ? '★ BUFFED ' : ''}${RARITY[res.tier].toUpperCase()} EGG</div>
       ${sprImg(c, 'big pop')}<div class="px" style="font-size:12px;margin-bottom:6px">${c.shiny ? '★ SHINY ' : ''}${esc(nameOf(c))}</div>${typeTags(c)}
-      <div style="margin-top:8px"><span class="r${FAMILIES[c.fam].r}"><b>${RARITY[FAMILIES[c.fam].r].toUpperCase()}</b></span> · Lv ${c.lvl} · Power ${statsOf(c).power}${res.isNew ? ' · <b>NEW DEX ENTRY!</b>' : ''}</div></div>
+      <div style="margin-top:8px"><span class="r${POKEMON[c.sp][6]}"><b>${RARITY[POKEMON[c.sp][6]].toUpperCase()}</b></span> · Lv ${c.lvl} · Power ${statsOf(c).power}${res.isNew ? ' · <b>NEW DEX ENTRY!</b>' : ''}</div></div>
       <div class="btns"><button data-a="close">NICE!</button></div>`);
   }, 1400);
 }
@@ -284,25 +386,39 @@ function hatchModal(res) {
 /* ---------- friend code (no server: copy/paste or link) ---------- */
 function b64(s) { return btoa(unescape(encodeURIComponent(s))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
 function unb64(s) { return decodeURIComponent(escape(atob(s.replace(/-/g, '+').replace(/_/g, '/')))); }
+function packSeen(seen) {
+  const bytes = new Uint8Array(Math.ceil(POKEMON.length / 8));
+  for (const sp of seen) if (validSp(sp)) bytes[sp >> 3] |= 1 << (sp & 7);
+  let raw = ''; for (const b of bytes) raw += String.fromCharCode(b);
+  return btoa(raw).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+function unpackSeen(s) {
+  const t = String(s || '').replace(/-/g, '+').replace(/_/g, '/');
+  const raw = atob(t + '='.repeat((4 - t.length % 4) % 4));
+  if (raw.length < Math.ceil(POKEMON.length / 8)) throw new Error('bad');
+  const out = [];
+  for (let sp = 0; sp < POKEMON.length; sp++) if (raw.charCodeAt(sp >> 3) & (1 << (sp & 7))) out.push(sp);
+  return out;
+}
 function myCode() {
-  const c = byPower(S.critters).slice(0, 60).map((x) => [x.fam, x.lvl, x.shiny ? 1 : 0]);
-  return 'HD2.' + b64(JSON.stringify({ n: S.name, xp: S.xp, eggs: S.eggCount, seen: S.seen, c, at: today() }));
+  const c = byPower(S.critters).slice(0, 60).map((x) => [x.sp, x.lvl, x.shiny ? 1 : 0]);
+  return 'PT1.' + b64(JSON.stringify({ n: S.name, xp: S.xp, eggs: S.eggCount, s: packSeen(S.seen), c, at: today() }));
 }
 function parseCode(raw) {
-  const m = String(raw).match(/HD2\.([A-Za-z0-9_-]+)/); if (!m) throw new Error('bad');
+  const m = String(raw).match(/PT1\.([A-Za-z0-9_-]+)/); if (!m) throw new Error('bad');
   const o = JSON.parse(unb64(m[1]));
   const int = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
-  if (typeof o.n !== 'string' || !Array.isArray(o.c) || !Array.isArray(o.seen)) throw new Error('bad');
+  if (typeof o.n !== 'string' || !Array.isArray(o.c) || typeof o.s !== 'string') throw new Error('bad');
   return { n: o.n.slice(0, 20), xp: Math.max(0, +o.xp || 0), eggs: Math.max(0, +o.eggs || 0), at: /^\d{4}-\d\d-\d\d$/.test(o.at) ? o.at : today(),
-    seen: o.seen.filter((v) => int(v, 0, 119)), c: o.c.filter((x) => Array.isArray(x) && int(x[0], 0, 39) && int(x[1], 1, 60)).slice(0, 60).map((x) => [x[0], x[1], x[2] ? 1 : 0]) };
+    seen: unpackSeen(o.s), c: o.c.filter((x) => Array.isArray(x) && int(x[0], 0, POKEMON.length - 1) && int(x[1], 1, 60)).slice(0, 60).map((x) => [x[0], x[1], x[2] ? 1 : 0]) };
 }
 function importCode(raw) {
   try { S.rival = parseCode(raw); save(); closeModal(); render(); toast(`Linked with ${S.rival.n}!`); } catch (e) { toast("That code doesn't look right."); }
 }
 function typeMult(a, d) {
-  const A = typesOf(a), D = typesOf(d);
+  const t = POKEMON[a.sp][2][0], D = POKEMON[d.sp][2];
   let m = 1;
-  for (const t of A) for (const u of D) {
+  for (const u of D) {
     const row = TYPE_CHART[t];
     if (row.imm.includes(u)) m *= 0;
     else if (row.se.includes(u)) m *= 2;
@@ -366,9 +482,9 @@ document.addEventListener('click', (e) => {
   }
   else if (a === 'hatchgo') { const r = hatch(eggDate()); if (r) { render(); hatchModal(r); } }
   else if (a === 'cview') critterModal(S.critters.find((x) => x.id === id), true);
-  else if (a === 'dview') { const sp = +el.dataset.sp, fam = Math.floor(sp / 3); const own = byPower(S.critters.filter((c) => species(c.fam, c.lvl) === sp))[0]; own ? critterModal(own, true) : critterModal({ fam, lvl: [1, 15, 30][sp % 3], shiny: false }, false); }
+  else if (a === 'dview') { const sp = +el.dataset.sp; const own = byPower(S.critters.filter((c) => c.sp === sp))[0]; own ? critterModal(own, true) : critterModal({ sp, lvl: 1, shiny: false }, false); }
   else if (a === 'buddy') { S.buddy = id; save(); closeModal(); render(); toast('New buddy set!'); }
-  else if (a === 'release') { S.critters = S.critters.filter((x) => x.id !== id); if (S.buddy === id) S.buddy = byPower(S.critters)[0].id; save(); closeModal(); render(); }
+  else if (a === 'release') { S.critters = S.critters.filter((x) => x.id !== id); if (S.buddy === id) S.buddy = (byPower(S.critters)[0] || {}).id || null; save(); closeModal(); render(); }
   else if (a === 'rename') modal(`<form data-f="rename"><h2 style="margin-top:0">TRAINER NAME</h2><input name="name" value="${esc(S.name)}" maxlength="20" required><div class="btns"><button>SAVE</button><button type="button" class="sec" data-a="close">CANCEL</button></div></form>`);
   else if (a === 'share') {
     const code = myCode(), link = location.href.split('#')[0] + '#' + code;
@@ -376,10 +492,10 @@ document.addEventListener('click', (e) => {
       <div class="btns"><button data-a="copy" data-v="${code}">COPY CODE</button><button class="sec" data-a="copy" data-v="${esc(link)}">COPY LINK</button><button class="sec" data-a="close">CLOSE</button></div>`);
   }
   else if (a === 'copy') { (navigator.clipboard ? navigator.clipboard.writeText(el.dataset.v) : Promise.reject()).then(() => toast('Copied!'), () => toast('Select the code and copy it manually.')); }
-  else if (a === 'import') modal(`<form data-f="import"><h2 style="margin-top:0">PASTE FRIEND'S CODE</h2><input name="code" placeholder="HD2.…" required autocomplete="off"><div class="btns"><button>LINK</button><button type="button" class="sec" data-a="close">CANCEL</button></div></form>`);
-  else if (a === 'rivaldex') { const r = S.rival; modal(`<h2 style="margin-top:0">${esc(r.n)}'S DEX · ${r.seen.length}/120</h2><div class="grid">${dexGrid(r.seen, r.c.map(([fam, lvl, shiny]) => ({ fam, lvl, shiny: !!shiny }))).replace(/data-a="dview"/g, '')}</div><div class="btns"><button class="sec" data-a="close">CLOSE</button></div>`); }
+  else if (a === 'import') modal(`<form data-f="import"><h2 style="margin-top:0">PASTE FRIEND'S CODE</h2><input name="code" placeholder="PT1.…" required autocomplete="off"><div class="btns"><button>LINK</button><button type="button" class="sec" data-a="close">CANCEL</button></div></form>`);
+  else if (a === 'rivaldex') { const r = S.rival; modal(`<h2 style="margin-top:0">${esc(r.n)}'S DEX · ${r.seen.length}/${POKEMON.length}</h2><div class="grid">${dexGrid(r.seen, r.c.map(([sp, lvl, shiny]) => ({ sp, lvl, shiny: !!shiny }))).replace(/data-a="dview"/g, '')}</div><div class="btns"><button class="sec" data-a="close">CLOSE</button></div>`); }
   else if (a === 'battle') {
-    const r = S.rival, theirList = r.c.map(([fam, lvl, shiny]) => ({ fam, lvl, shiny: !!shiny }));
+    const r = S.rival, theirList = r.c.map(([sp, lvl, shiny]) => ({ sp, lvl, shiny: !!shiny }));
     const res = simulate({ name: S.name, list: S.critters }, { name: r.n === S.name ? r.n + ' (friend)' : r.n, list: theirList });
     const counted = S.lastBattle !== today(); if (counted) { S.lastBattle = today(); res.win ? S.record.w++ : S.record.l++; save(); render(); }
     modal(`<h2 style="margin-top:0" class="${res.win ? '' : 'late'}">${res.win ? 'YOU WIN!' : 'YOU LOSE…'}</h2>
@@ -387,12 +503,20 @@ document.addEventListener('click', (e) => {
       <div class="log">${res.log.map((l) => `<p>${l}</p>`).join('')}</div>
       <div style="margin-top:8px">${counted ? 'Result recorded.' : 'Already battled today — one counted battle per day.'} Swap fresh codes to battle with updated teams.</div><div class="btns"><button data-a="close">OK</button></div>`);
   }
-  else if (a === 'backup') { const blob = new Blob([JSON.stringify(S)], { type: 'application/json' }), u = URL.createObjectURL(blob), l = document.createElement('a'); l.href = u; l.download = `hatchday-${today()}.json`; l.click(); URL.revokeObjectURL(u); }
+  else if (a === 'backup') { const blob = new Blob([JSON.stringify(S)], { type: 'application/json' }), u = URL.createObjectURL(blob), l = document.createElement('a'); l.href = u; l.download = `poketracker-${today()}.json`; l.click(); URL.revokeObjectURL(u); }
   else if (a === 'restore') modal(`<h2 style="margin-top:0">RESTORE BACKUP</h2>This replaces everything on this device.<input type="file" id="rfile" accept="application/json" style="margin-top:8px"><div class="btns"><button class="sec" data-a="close">CANCEL</button></div>`);
 });
+document.addEventListener('input', (e) => {
+  if (e.target.id === 'dexq') { dexQuery = e.target.value; refreshDexGrid(); }
+});
 document.addEventListener('change', (e) => {
+  if (e.target.id === 'dexgen') { dexGen = +e.target.value || 0; refreshDexGrid(); return; }
   if (e.target.id !== 'rfile' || !e.target.files[0]) return;
-  e.target.files[0].text().then((txt) => { const o = JSON.parse(txt); if (!Array.isArray(o.tasks) || !Array.isArray(o.critters)) throw 0; S = Object.assign(blank(), o); save(); closeModal(); render(); toast('Backup restored.'); }).catch(() => toast('Not a Hatchday backup.'));
+  e.target.files[0].text().then((txt) => {
+    const o = JSON.parse(txt); if (!Array.isArray(o.tasks) || !Array.isArray(o.critters)) throw 0;
+    const legacy = o.critters.some((c) => c && Number.isInteger(c.fam) && !Number.isInteger(c.sp));
+    S = legacy ? migrateV2(o) : normalizeCurrent(o); save(); closeModal(); render(); toast('Backup restored.');
+  }).catch(() => toast('Not a PokéTracker backup.'));
 });
 document.addEventListener('submit', (e) => {
   e.preventDefault();
@@ -406,7 +530,7 @@ document.addEventListener('submit', (e) => {
 });
 
 /* ---------- boot ---------- */
-if (location.hash.includes('HD2.')) {
+if (location.hash.includes('PT1.')) {
   const raw = location.hash; history.replaceState(null, '', location.pathname);
   try { const r = parseCode(raw); tab = 'me'; setTimeout(() => modal(`<h2 style="margin-top:0">LINK WITH ${esc(r.n)}?</h2>This saves their latest Pokémon on this device.<div class="btns"><button data-a="linkgo">LINK</button><button class="sec" data-a="close">NO</button></div>`), 0);
     document.addEventListener('click', (e) => { if (e.target.dataset && e.target.dataset.a === 'linkgo') importCode(raw); }); } catch (e) { /* ignore bad links */ }

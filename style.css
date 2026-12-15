@@ -66,6 +66,9 @@ label{display:block;font-family:'Press Start 2P';font-size:8px;margin:12px 0 6px
 #toast{position:fixed;left:50%;bottom:96px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:8px 14px;border:3px solid var(--yellow);z-index:20;max-width:90vw;text-align:center}
 #toast[hidden]{display:none}
 /* creatures */
+.dexctrl{display:flex;gap:8px;margin-bottom:10px}
+.dexctrl input{flex:1;min-width:0}
+.dexctrl select{width:98px;flex:none;font-family:'Press Start 2P';font-size:7px;padding:6px 2px}
 .grid{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}
 .cell{background:var(--panel);border:2px solid var(--ink);padding:3px;text-align:center;font-size:13px;cursor:pointer;position:relative}
 .cell img{width:100%;aspect-ratio:1}

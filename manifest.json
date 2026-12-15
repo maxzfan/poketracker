@@ -1,6 +1,6 @@
 {
-  "name": "Hatchday",
-  "short_name": "Hatchday",
+  "name": "PokéTracker",
+  "short_name": "PokéTracker",
   "description": "A retro Pokémon productivity tracker: do habits, hatch a daily egg, battle friends.",
   "start_url": ".",
   "display": "standalone",
