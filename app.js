@@ -514,7 +514,7 @@ function syncTrail() {
   if (!trailOn) return; if (tab !== 'quest') return Trail.run(false);
   const q = S.quest, m = mapById(q.map), at = q.prog[m.id] || 0, e = meeting && q.pending.find((x) => x.id === meeting.id);
   const guests = QUEST.ready(q, today()).filter((g, i, all) => !all.slice(i + 1).some((o) => o.stop === g.stop) || (e && g.id === e.id)).filter((g) => !e || g.stop !== e.stop || g.id === e.id).map((g) => { const c = wildFor(g); return { id: g.id, km: g.stop * STOP_KM, url: spriteFor(c.sp, c.shiny), size: 1.7 + DEPTH[c.sp] * 0.35 }; });
-  const dock = $('.dock'); if (dock) Trail.inset(innerHeight - dock.getBoundingClientRect().top);
+  const dock = $('.dock'); if (dock) Trail.inset($('#world').clientHeight - dock.getBoundingClientRect().top);
   Trail.show({ map: m.id, len: m.km, km: at, fromKm: q.shown[m.id] || 0, guests, focusKm: e ? e.stop * STOP_KM : null });
   if (q.shown[m.id] !== at) { q.shown[m.id] = at; save(); }
 }
