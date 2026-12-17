@@ -15,6 +15,17 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
+<script>
+/* iOS home-screen apps: use the true screen height so the app reaches the bottom edge. */
+(function () {
+  function fit() {
+    var full = navigator.standalone && innerWidth === screen.width && screen.height > screen.width;
+    document.documentElement.classList.toggle('fit', !!full);
+    if (full) document.documentElement.style.setProperty('--app-h', Math.max(innerHeight, screen.height) + 'px');
+  }
+  fit(); addEventListener('resize', fit); addEventListener('orientationchange', function () { setTimeout(fit, 300); });
+})();
+</script>
 </head>
 <body>
 <canvas id="world" aria-hidden="true"></canvas>

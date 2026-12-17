@@ -1,4 +1,4 @@
-const CACHE_NAME = 'poketracker-v3';
+const CACHE_NAME = 'poketracker-v4';
 const APP_SHELL = [
   './',
   './index.html',
@@ -45,7 +45,8 @@ self.addEventListener('fetch', (event) => {
     const cached = await cache.match(request);
     let response;
     try {
-      response = await fetch(request);
+      // Always check the server for fresh code; images can use the normal cache.
+      response = await fetch(request, /\.png$/.test(url.pathname) ? undefined : { cache: 'no-cache' });
     } catch (error) {
       if (cached) return cached;
       if (request.mode === 'navigate') {
