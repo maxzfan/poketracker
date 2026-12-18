@@ -94,7 +94,7 @@ try {
   }
 } catch (e) { /* start fresh */ }
 S.quest = QUEST.normalize(S.quest);
-const normalizeTask = (t) => ({ ...t, prio: Math.max(1, Math.min(3, +t.prio || 3)), effort: Math.max(1, Math.min(3, +t.effort || 1)) });
+const normalizeTask = (t) => ({ ...t, gave: t.gave && MAPS.some((m) => m.id === t.gave.map) && +t.gave.km > 0 ? { km: Math.min(1.5, +t.gave.km), map: t.gave.map, date: String(t.gave.date).slice(0, 10) } : undefined, prio: Math.max(1, Math.min(3, +t.prio || 3)), effort: Math.max(1, Math.min(3, +t.effort || 1)) });
 S.tasks = S.tasks.filter((t) => t && typeof t === 'object').map(normalizeTask);
 const save = () => localStorage.setItem(KEY, JSON.stringify(S));
 let tab = 'quest', showDone = false, dexQuery = '', dexGen = 0;
@@ -456,7 +456,7 @@ function viewQuest() {
   const q = S.quest, m = mapById(q.map), at = q.prog[m.id] || 0, end = QUEST.finished(q);
   if (meeting) return viewMeeting();
   const ready = QUEST.ready(q, today()), next = ready[ready.length - 1], n = QUEST.stops(m);
-  const ticks = Array.from({ length: n + 1 }, (_, i) => { const here = q.pending.some((e) => e.map === m.id && e.stop === i); return `<i class="${here ? 'wild' : i * STOP_KM <= at + 0.01 ? 'past' : ''}" style="left:${(i / n) * 100}%"></i>`; }).join('');
+  const ticks = Array.from({ length: n + 1 }, (_, i) => { const here = QUEST.waiting(q).some((e) => e.stop === i); return `<i class="${here ? 'wild' : i * STOP_KM <= at + 0.01 ? 'past' : ''}" style="left:${(i / n) * 100}%"></i>`; }).join('');
   const toGo = Math.ceil((at + 0.011) / STOP_KM) * STOP_KM - at, left = KM_DAY - (q.day.date === today() ? q.day.km : 0);
   const todo = S.tasks.filter((x) => !x.done).sort((a, b) => a.prio - b.prio || (a.due || '9').localeCompare(b.due || '9'));
   let card = '';
@@ -497,7 +497,7 @@ function drawCharts() {
 function mapSheet(id) {
   const q = S.quest, m = mapById(id), open = QUEST.unlocked(q, m), here = q.map === m.id, at = q.prog[m.id] || 0, end = QUEST.finished(q, m.id), len = m.km * TERRAIN.UNIT, A = TERRAIN.aspect(m.id, len), pt = (km) => { const [x, y] = TERRAIN.onChart(m.id, len, km); return [x, y * A]; };
   const path = (a, b) => { const o = []; for (let k = a; k <= b + 0.001; k += 0.15) o.push(pt(Math.min(k, b)).map((n) => n.toFixed(2)).join(' ')); return o.length ? 'M' + o.join('L') : ''; };
-  const dots = Array.from({ length: QUEST.stops(m) + 1 }, (_, i) => { const [x, y] = pt(i * STOP_KM), w = q.pending.some((e) => e.map === m.id && e.stop === i); return `<circle cx="${x}" cy="${y}" r="${w ? 1.15 : 0.7}" class="${w ? 'wild' : i * STOP_KM <= at + 0.01 && q.started[m.id] ? 'past' : ''}"/>`; }).join('');
+  const dots = Array.from({ length: QUEST.stops(m) + 1 }, (_, i) => { const [x, y] = pt(i * STOP_KM), w = QUEST.waiting(q, m.id).some((e) => e.stop === i); return `<circle cx="${x}" cy="${y}" r="${w ? 1.15 : 0.7}" class="${w ? 'wild' : i * STOP_KM <= at + 0.01 && q.started[m.id] ? 'past' : ''}"/>`; }).join('');
   const [mx, my] = pt(at), pool = QUEST.poolOf(m.id, q.done[m.id] || 0), met = pool.filter((r) => QUEST.familyOf(r).some((i) => S.seen.includes(i))), need = m.need - QUEST.completed(q);
   const order = [...pool].sort((a, b) => met.includes(b) - met.includes(a) || a - b);
   modal(`<div class="sheet-map" style="aspect-ratio:${(1 / A).toFixed(3)}"><canvas data-chart="${m.id}" width="800" height="${Math.round(800 * A)}"></canvas><svg viewBox="0 0 100 ${(100 * A).toFixed(2)}" aria-hidden="true"><path class="way" d="${path(0, m.km)}"/><path class="walked" d="${path(0, at)}"/>${dots}${open ? `<circle class="me" cx="${mx}" cy="${my}" r="1.7"/>` : ''}</svg></div>
@@ -532,7 +532,12 @@ document.addEventListener('click', (e) => {
   if (a === 'tab') { tab = el.dataset.tab; meeting = null; render(); $('#view').scrollTop = 0; }
   else if (a === 'close') closeModal();
   else if (a === 'seg') { const box = el.parentElement; box.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === el)); box.nextElementSibling.value = el.dataset.v; }
-  else if (a === 'tdone') { const t = S.tasks.find((x) => x.id === id); t.done = !t.done; if (t.done && !t.paid) { t.paid = true; moved(gainXp(TASK_XP[t.prio]), QUEST.taskDone(S.quest, t.effort, today(), trailCtx())); } save(); render(); }
+  else if (a === 'tdone') { const t = S.tasks.find((x) => x.id === id); t.done = !t.done; 
+    if (t.done) {                                               // distance is given back if the task is reopened; XP is only ever paid once
+      const r = QUEST.taskDone(S.quest, t.effort, today(), trailCtx()), xp = t.paid ? '' : gainXp(TASK_XP[t.prio]); t.paid = true;
+      if (r) t.gave = { km: r.km, map: S.quest.map, date: today() }; moved(xp, r);
+    } else if (t.gave) { const u = QUEST.untravel(S.quest, t.gave.map, t.gave.km, t.gave.date); delete t.gave; meeting = null; toast(u.back ? `Walked back ${fmt(u.back)} km` : 'Task reopened'); }
+    save(); render(); }
   else if (a === 'tedit') taskForm(S.tasks.find((x) => x.id === id));
   else if (a === 'tdel') { S.tasks = S.tasks.filter((x) => x.id !== id); save(); closeModal(); render(); }
   else if (a === 'toggledone') { showDone = !showDone; render(); }
@@ -554,8 +559,13 @@ document.addEventListener('click', (e) => {
   else if (a === 'quality') { S.quest.quality = el.dataset.v; save(); if (trailOn) Trail.quality(el.dataset.v); render(); }
   else if (a === 'hatch') {
     const date = eggDate(), p = progress(date);
-    if (date === today() && p.pct < 1) return modal(`<h2 style="margin-top:0">Hatch now?</h2>You've done ${p.done.length}/${p.total} habits. Hatching now locks in a <b>${RARITY[tierOf(p.pct)]}</b>-grade egg for today. Finish them all for Epic.
-      <div class="btns"><button data-a="hatchgo">Hatch now</button><button class="sec" data-a="close">Keep going</button></div>`);
+    if (date === today()) {                                     // hatching is final for the day, so always ask first
+      const tier = Math.min(4, tierOf(p.pct) + (nextBuffed() === 1 ? 1 : 0)), all = p.pct >= 1;
+      return modal(`<h2>Hatch today's egg?</h2><p class="note">You've done ${all ? (p.total === 1 ? 'your one habit' : `all ${p.total} habits`) : `${p.done.length} of ${p.total} habits`}, so this will be ${/^[AEIOU]/.test(RARITY[tier]) ? 'an' : 'a'} <b>${RARITY[tier]}</b> egg.</p>
+        <p class="note" style="margin-top:10px">Hatching locks today in. Finishing more habits afterwards won't change it, and there's no second egg until tomorrow.</p>
+        <p class="note" style="margin-top:10px"><b>Be honest with yourself:</b> only count what you really did.</p>
+        <div class="btns"><button data-a="hatchgo">Hatch now</button><button class="sec" data-a="close">${all ? 'Not yet' : 'Keep going'}</button></div>`);
+    }
     const r = hatch(date); if (r) { render(); hatchModal(r); }
   }
   else if (a === 'hatchgo') { const r = hatch(eggDate()); if (r) { render(); hatchModal(r); } }

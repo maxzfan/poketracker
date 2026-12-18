@@ -20,7 +20,7 @@ const QUEST = (() => {
   const r3 = (n) => Math.round(n * 1000) / 1000;
   const id = () => Math.random().toString(36).slice(2, 9);
 
-  const blank = () => ({ map: 'forest', prog: {}, shown: {}, started: {}, done: {}, pending: [], bank: 0, day: { date: '', km: 0 }, quality: 'auto' });
+  const blank = () => ({ map: 'forest', prog: {}, shown: {}, started: {}, done: {}, spawned: {}, pending: [], bank: 0, day: { date: '', km: 0 }, quality: 'auto' });
   function normalize(raw) {
     const q = blank(); if (!raw || typeof raw !== 'object') return q;
     const num = (v, hi) => Math.max(0, Math.min(hi, +v || 0));
@@ -29,6 +29,8 @@ const QUEST = (() => {
       q.shown[m.id] = Math.min(q.prog[m.id], num((raw.shown || {})[m.id], m.km));
       q.started[m.id] = !!(raw.started || {})[m.id];
       q.done[m.id] = Math.floor(num((raw.done || {})[m.id], 9999));
+      const sp = (raw.spawned || {})[m.id];                 // highest stop that has already produced its Pokémon on this walk
+      q.spawned[m.id] = Number.isInteger(sp) ? Math.max(-1, Math.min(60, sp)) : q.started[m.id] ? Math.floor((q.prog[m.id] + 0.01) / STOP_KM) : -1;
     }
     q.bank = num(raw.bank, 9999);
     if (raw.day && typeof raw.day.date === 'string') q.day = { date: raw.day.date.slice(0, 10), km: num(raw.day.km, KM_DAY) };
@@ -64,7 +66,7 @@ const QUEST = (() => {
   }
   /* Arrive on a map for the first time (or for a fresh walk): someone is always waiting at the trailhead. */
   function enter(q, ctx) {
-    if (q.started[q.map]) return; q.started[q.map] = true; q.prog[q.map] = q.prog[q.map] || 0; spawn(q, q.map, 0, ctx);
+    if (q.started[q.map]) return; q.started[q.map] = true; q.prog[q.map] = q.prog[q.map] || 0; q.spawned[q.map] = 0; spawn(q, q.map, 0, ctx);
   }
   function travel(q, km, ctx) {
     enter(q, ctx);
@@ -72,7 +74,7 @@ const QUEST = (() => {
     if (from >= m.km) { q.bank = r3(q.bank + km); res.banked = km; return res; }
     let to = r3(from + km);
     if (to >= m.km - 0.01) { q.bank = r3(q.bank + Math.max(0, to - m.km)); to = m.km; }
-    for (let s = 1; s <= stops(m); s++) { const at = s * STOP_KM; if (at > from + 0.01 && at <= to + 0.01) res.met.push(spawn(q, m.id, s, ctx)); }
+    for (let s = 1; s <= stops(m); s++) { const at = s * STOP_KM; if (s > (q.spawned[m.id] ?? -1) && at <= to + 0.01) { q.spawned[m.id] = s; res.met.push(spawn(q, m.id, s, ctx)); } }
     q.prog[m.id] = to;
     if (to === m.km) { const before = MAPS.filter((x) => unlocked(q, x)); q.done[m.id] = (q.done[m.id] || 0) + 1; res.completed = m; res.opened = MAPS.filter((x) => unlocked(q, x) && !before.includes(x)); }
     return res;
@@ -80,7 +82,7 @@ const QUEST = (() => {
   function choose(q, mid, ctx) {
     const m = mapById(mid); if (!unlocked(q, m)) return null;
     q.map = m.id;
-    if (finished(q)) { q.prog[m.id] = 0; q.shown[m.id] = 0; q.started[m.id] = false; }
+    if (finished(q)) { q.prog[m.id] = 0; q.shown[m.id] = 0; q.started[m.id] = false; q.spawned[m.id] = -1; }
     enter(q, ctx);
     if (q.bank > 0) { const b = q.bank; q.bank = 0; return travel(q, b, ctx); }
     return { km: 0, met: [], completed: null, opened: [] };
@@ -89,7 +91,15 @@ const QUEST = (() => {
   /* Tasks move you: harder ones further, up to KM_DAY a day. */
   function taskKm(q, effort, date) { roll(q, date); return r3(Math.min(Math.max(0, KM_DAY - q.day.km), TASK_KM[effort] || TASK_KM[1])); }
   function taskDone(q, effort, date, ctx) { const km = taskKm(q, effort, date); if (km <= 0) return null; q.day.km = r3(q.day.km + km); return travel(q, km, ctx); }
-  const ready = (q, date, mid = q.map) => q.pending.filter((e) => e.map === mid && e.rest !== date);
+  /* Un-finishing a task walks you back. Pokémon at stops now ahead of you wait there, hidden, until you return. */
+  function untravel(q, mid, km, date) {
+    const m = mapById(mid), fromBank = Math.min(q.bank, km); q.bank = r3(q.bank - fromBank);
+    const back = finished(q, m.id) ? 0 : Math.min(q.prog[m.id] || 0, r3(km - fromBank)); q.prog[m.id] = r3((q.prog[m.id] || 0) - back);
+    if (q.day.date === date) q.day.km = r3(Math.max(0, q.day.km - km));
+    return { back, map: m.id };
+  }
+  const waiting = (q, mid = q.map) => q.pending.filter((e) => e.map === mid && e.stop * STOP_KM <= (q.prog[mid] || 0) + 0.01);
+  const ready = (q, date, mid = q.map) => waiting(q, mid).filter((e) => e.rest !== date);
 
   /* Befriending: read the mood, answer it. */
   const MOODS = [
@@ -104,6 +114,6 @@ const QUEST = (() => {
     if (m.trust >= TRUST_NEEDED) m.state = 'won'; else if (m.turns < TRUST_NEEDED - m.trust) m.state = 'left'; else m.mood = mood(rnd, m.mood);
     return m;
   }
-  return { blank, normalize, completed, unlocked, finished, stops, poolOf, rootsOf, familyOf, enter, travel, choose, taskKm, taskDone, ready, meet, respond };
+  return { blank, normalize, completed, unlocked, finished, stops, poolOf, rootsOf, familyOf, enter, travel, untravel, choose, taskKm, taskDone, waiting, ready, meet, respond };
 })();
 if (typeof module !== 'undefined') module.exports = { QUEST, MAPS, HOME_OF, STOP_KM, KM_DAY, TASK_KM };

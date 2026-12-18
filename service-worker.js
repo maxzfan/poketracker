@@ -1,4 +1,4 @@
-const CACHE_NAME = 'poketracker-v4';
+const CACHE_NAME = 'poketracker-v5';
 const APP_SHELL = [
   './',
   './index.html',

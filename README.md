@@ -22,7 +22,7 @@ The app shell and previously opened same-site assets are cached for offline use.
 
 ## The loop
 
-- **Trail**: your current map in 3D. Finished tasks move you: 0.5 km for easy, 1 km for medium, 1.5 km for hard, up to 3 km a day. There is a Pokémon at every 1.5 km stop. Trails are 24 to 36 km and zigzag back and forth across one landscape, so a map lasts 8 to 12 full days.
+- **Trail**: your current map in 3D. Finished tasks move you: 0.5 km for easy, 1 km for medium, 1.5 km for hard, up to 3 km a day. Reopening a task walks you back the distance it gave. There is a Pokémon at every 1.5 km stop. Trails are 24 to 36 km and zigzag back and forth across one landscape, so a map lasts 8 to 12 full days.
 - **Befriending**: read its mood and answer it (wait, offer food, or step closer). Three good reads earn its trust. If it wanders off, it comes back the next day.
 - **Maps**: six places, each home to its own evolution families. Three are open from the start and finishing maps opens the rest. Switch any time; each map keeps its progress. Walking a finished map again brings out rarer Pokémon.
 - **Tasks**: a to-do list with due dates. Each task has a priority (P1 to P3) and an effort. The checkbox shows both: ring colour is urgency (red, yellow, green) and ring count is effort (one to three).

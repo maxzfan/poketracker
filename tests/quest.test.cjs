@@ -30,6 +30,20 @@ test('switching maps keeps progress; re-walking widens the pool', () => {
   assert.ok(QUEST.poolOf('forest', 1).length > QUEST.poolOf('forest', 0).length);
   assert.equal(q.pending.filter((e) => e.stop === 0 && e.map === 'forest').length, 2);
 });
+test('un-finishing a task walks you back without duplicating or losing Pokémon', () => {
+  const q = QUEST.normalize(null); QUEST.taskDone(q, 3, D, ctx()); const r = QUEST.taskDone(q, 3, D, ctx());
+  assert.equal(q.prog.forest, 3); assert.equal(QUEST.ready(q, D).length, 3);
+  assert.equal(QUEST.untravel(q, 'forest', r.km, D).back, 1.5); assert.equal(q.prog.forest, 1.5); assert.equal(q.day.km, 1.5);
+  assert.equal(QUEST.ready(q, D).length, 2); assert.equal(q.pending.length, 3);
+  q.pending = q.pending.filter((e) => e.stop !== 1);                       // befriend the one at stop 1, then go back and forth over it
+  QUEST.untravel(q, 'forest', 1.5, D); QUEST.taskDone(q, 3, D, ctx()); QUEST.taskDone(q, 3, D, ctx());
+  assert.equal(q.prog.forest, 3); assert.deepEqual(q.pending.map((e) => e.stop).sort(), [0, 2]);
+  QUEST.untravel(q, 'forest', 99, D); assert.equal(q.prog.forest, 0); assert.equal(q.day.km, 0);
+});
+test('walking back never leaves a finished map, but returns saved distance', () => {
+  const q = QUEST.normalize(null); QUEST.travel(q, KM.forest + 1, ctx());
+  assert.equal(QUEST.untravel(q, 'forest', 1.5, D).back, 0); assert.equal(q.bank, 0); assert.equal(q.prog.forest, KM.forest);
+});
 test('befriending: reading it right three times wins, misreading too often ends it', () => {
   let m = QUEST.meet(); while (m.state === 'on') QUEST.respond(m, m.mood.act); assert.equal(m.state, 'won'); assert.equal(m.turns, 2);
   m = QUEST.meet(); while (m.state === 'on') QUEST.respond(m, 'x'); assert.equal(m.state, 'left'); assert.equal(m.turns, 2);
